@@ -1,3 +1,5 @@
+> 此页保留上游通用指南。请从 [记忆确认版首页](README.md) 获取本分叉的安装包、兼容性说明和回退工具。
+
 <h1 align="center">dsh-mnemon</h1>
 
 <p align="center"><a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/README.md">English</a> · <strong>简体中文</strong></p>

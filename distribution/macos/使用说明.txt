@@ -1,0 +1,17 @@
+Mnemon 记忆确认 · 第二版 · macOS
+
+第二版让聊天输入框上方的记忆入口在没有待确认内容时也能使用。
+
+适用范围
+DSH Desktop 的 dsh-mnemon 0.5.67 和 dsh-mnemon-source-runtime 0.5.30 原版或记忆确认第一版。需要 Node.js 20 或更高版本。
+
+安装
+完整解压后双击「安装.command」。从原版安装时，脚本先备份两个 lib，再依次更新 runtime 和主插件。从第一版升级时，脚本校验并保留原版备份，只替换主插件的 lib/client.js。
+
+回退
+双击本包的「回退.command」恢复两个插件的原版。脚本保留记忆、草稿、配置和依赖。备份和独立回退工具位于 ~/.dsh/backups/dsh-mnemon-confirmation/ 下，终端会显示本次对应的目录。
+
+安装和回退都不会重启 DSH。正常退出后重新打开 DSH 即可生效。插件已升级、原版备份缺失或文件摘要不符时，脚本会停止，请勿强行覆盖。
+
+终端方式
+在解压目录中运行 node install.mjs check 可只读检查版本与摘要。安装用 node install.mjs install，回退用 node install.mjs rollback。

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "packages": [
+    {
+      "name": "dsh-mnemon-source-runtime",
+      "version": "0.5.30",
+      "sha256": "505dbcbd47ac68dd37dbe38b20413a64cabf0bfd91ec6bb8f65962a70b96e0c2"
+    },
+    {
+      "name": "dsh-mnemon",
+      "version": "0.5.67",
+      "sha256": "5b189d90525d9ffe95cf65a80dcf4381541c873ff9bb13ab552d930c3639f168"
+    }
+  ]
+}

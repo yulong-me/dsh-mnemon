@@ -1,3 +1,41 @@
+# Mnemon · 记忆确认版
+
+让 DeepSeek Harness 在保存 AI 提出的记忆前，先把内容、出处和适用项目交给你核对。基于 [omdsh-dev/dsh-mnemon v0.5.67](https://github.com/omdsh-dev/dsh-mnemon/tree/v0.5.67) 的社区分叉，界面为中文。
+
+**[下载 macOS 安装包](https://github.com/yulong-me/dsh-mnemon/releases/download/v0.5.67-confirm.2/dsh-mnemon-confirm.2-macos.zip)** · [独立回退工具](https://github.com/yulong-me/dsh-mnemon/releases/download/v0.5.67-confirm.2/dsh-mnemon-confirm.2-rollback.zip) · [版本说明与 SHA-256](https://github.com/yulong-me/dsh-mnemon/releases/tag/v0.5.67-confirm.2)
+
+![在 DSH 中评论候选记忆，比较原稿与改稿，选好适用项目后逐条确认](docs/memory-confirmation/review.png)
+
+## 怎样使用
+
+1. 打开聊天，在输入框左上方点 [记忆确认](docs/memory-confirmation/entry.png)。有候选时显示「待确认 N 条」，切换对话后也能查看。
+2. 查看出处，直接编辑或评论让 AI 修改。收到改稿后选定一版，核对适用项目。
+3. 点「记住」保存该条。替换或删除已有记忆需逐条确认。「不记」移入已忽略，可找回。关闭面板和翻卡都保留草稿。
+
+**候选从哪里来？** 这版接收 Mnemon 提出的记忆。模型调用记忆工具，或原有后台复盘提出候选时，才会出现卡片。短对话可能达不到复盘门槛。打开入口不会自动回扫历史聊天。
+
+**哪些操作会直接保存？** 本轮明确说「记住，……」且模型提交的新增正文与指令匹配，或在 Mnemon 管理页手动新增并点击保存。现有权限限制仍生效。项目档案和已指定的记忆空间沿用原有范围。
+
+**数据在哪里？** 未确认的候选保留在本机独立草稿箱，不参与正式记忆召回。使用评论改稿时，卡片正文和评论会交给 DSH 配置的模型处理，可能产生模型费用。截图来自隔离环境中的示例对话。
+
+## 安装与回退
+
+本发布包用于 **macOS 的 DSH Desktop**，需要 Node.js 20 或更高版本。适配默认桌面配置目录里的 `dsh-mnemon@0.5.67` 和 `dsh-mnemon-source-runtime@0.5.30`，已在 DSH 0.3.0-rc.1 的隔离环境验证。
+
+1. 先核对已安装的 Mnemon 版本。首次安装可用 `dsh plugin --profile desktop add dsh-mnemon@0.5.67` 安装上游基线。使用其他版本时请勿直接降级覆盖。
+2. 完整解压上方的 macOS 安装包。若已安装过第一版确认卡，保留原备份即可升级。双击「安装.command」，或在解压目录运行 `node install.mjs install`。
+3. 正常退出并重新打开 DSH。要恢复原版，双击「回退.command」或运行 `node install.mjs rollback`，再重新打开 DSH。
+
+安装程序会核对两个原包的文件摘要、备份程序文件，并同时处理主插件和 Runtime。原版备份保存在 `~/.dsh/backups/dsh-mnemon-confirmation/`。回退依赖本机备份，保留记忆和草稿。上游更新可能覆盖本地改动。遇到版本或摘要不符，请勿强行覆盖。
+
+本版仅通过 GitHub Releases 分发。直接安装仓库源码或只替换主插件会缺少配套的 Runtime 改动。
+
+[构建方式与验证范围](distribution/README.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+<details>
+<summary>上游 Mnemon 英文说明 · Upstream documentation</summary>
+
+
 <h1 align="center">dsh-mnemon</h1>
 
 <p align="center"><strong>English</strong> · <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/README.zh-CN.md">简体中文</a></p>
@@ -181,3 +219,5 @@ Use Node.js `^22.19.0 || >=24.0.0` and pnpm. `node scripts/serve-e2e.mjs` starts
 ## License
 
 [MIT](https://github.com/omdsh-dev/dsh-mnemon/blob/main/LICENSE). Third-party providers keep their own licenses and terms; see [Third-party notices](https://github.com/omdsh-dev/dsh-mnemon/blob/main/THIRD_PARTY_NOTICES.md).
+
+</details>

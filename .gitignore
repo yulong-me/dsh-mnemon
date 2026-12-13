@@ -21,3 +21,6 @@ coverage/
 
 # Mnemon workspace-local data
 /.mnemon/
+
+# Local release artifacts
+/dist-confirmation/

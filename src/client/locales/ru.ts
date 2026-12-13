@@ -74,6 +74,7 @@ export const coreRu: Record<CoreMnemonKey, string> = {
   'turnTail.label': 'Память хода',
   'turnTail.recall': 'извлечено: {count}',
   'turnTail.write': 'записано: {count}',
+  'turnTail.pending': 'ожидают подтверждения {count}',
   'turnTail.documents': 'поиск документов: {count}',
   'turnTail.inspect': 'проверено: {count}',
   'turnTail.failed': 'ошибок: {count}',

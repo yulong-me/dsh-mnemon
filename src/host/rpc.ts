@@ -434,6 +434,7 @@ export function createWriteHandler(input: LiveMnemonRuntime, lifecycle?: MnemonL
       const runtime = scoped(input, payload, lifecycle)
       requireWritable(runtime)
       if (endpoint === 'source-management-mutate') {
+        if (String(payload.operation) === 'confirmation-mutate') return badRequest('请在原卡片上逐条确认。')
         const request: MemorySourceManagementRequest = {
           scope: runtime.scope, sourceInstanceKey: String(payload.sourceInstanceKey ?? ''), mode: 'mutate',
           operation: String(payload.operation ?? ''), input: (payload.input ?? null) as MemoryJsonValue,
@@ -477,7 +478,7 @@ export function createWriteHandler(input: LiveMnemonRuntime, lifecycle?: MnemonL
       }
       if (Object.hasOwn(SPACE_WRITE_CAPABILITIES, endpoint)) {
         requireCapability(runtime, 'memory-spaces', SPACE_WRITE_CAPABILITIES[endpoint]!)
-        if (endpoint === 'remember' && lifecycle !== undefined && runtime.aligned && runtime.liveSession && runtime.scope.sessionId) {
+        if (endpoint === 'remember' && !input.confirmations && lifecycle !== undefined && runtime.aligned && runtime.liveSession && runtime.scope.sessionId) {
           return success(await lifecycle.remember(runtime.scope.sessionId, { ...payload, source: 'user' } as unknown as RememberRequest, signal))
         }
         return success(await runtime.source('memory-spaces').mutate(endpoint, endpoint === 'remember' ? { ...payload, source: 'user' } : payload, signal))
@@ -586,6 +587,11 @@ export function createReviewHandler(input: LiveMnemonRuntime, lifecycle?: Mnemon
   return async (endpoint, rawPayload, signal) => {
     try {
       const payload = object(rawPayload)
+      if (endpoint === 'confirmation') {
+        if (!input.confirmations) throw new Error('记忆确认未加载，请检查插件版本。')
+        const { sessionId } = requestedScope(payload)
+        return success(await input.confirmations.handle(payload.request, sessionId, lifecycle, signal ?? new AbortController().signal))
+      }
       const runtime = scoped(input, payload, lifecycle)
       const ledger = runtime.graph.reviews
       if (endpoint === 'view') return success(ledger.view())
@@ -602,7 +608,14 @@ export function createReviewHandler(input: LiveMnemonRuntime, lifecycle?: Mnemon
         return success(await ledger.withExclusive(() => ledger.decide(String(payload.id ?? ''), status)))
       }
       if (endpoint === 'reopen') {
-        return success(await ledger.withExclusive(() => ledger.reopen(String(payload.id ?? ''))))
+        return success(await ledger.withExclusive(() => {
+          const id = String(payload.id ?? '')
+          const entry = ledger.get(id)
+          if (input.confirmations && (entry?.appliedOperations?.length || entry?.appliedAt)) {
+            throw new Error('方案已有执行记录，不能重新打开。')
+          }
+          return ledger.reopen(id)
+        }))
       }
       if (endpoint === 'reconcile') {
         if (lifecycle === undefined) throw new Error('Mnemon memory reconciliation is unavailable')
@@ -620,6 +633,9 @@ export function createReviewHandler(input: LiveMnemonRuntime, lifecycle?: Mnemon
           throw new Error('the operations to apply must be a list of operation indexes')
         }
         const chosen = selection as number[] | undefined
+        if (input.confirmations && chosen?.length !== 1) {
+          throw new Error('请展开方案，逐条确认要执行的记忆改动。')
+        }
         const pending = selectReconcileOperations(entry.operations, chosen).filter(index => !(entry.appliedOperations ?? []).includes(index))
         if (pending.length === 0) {
           throw new Error('every operation in this review has already run: ' + entry.id)
@@ -635,7 +651,13 @@ export function createReviewHandler(input: LiveMnemonRuntime, lifecycle?: Mnemon
           runtime: runtime.source('runtime'),
           documents: runtime.source('documents'),
         }
-        const outcome = await applyReconcileOperations(entry.operations, sourceApplier(sessions), signal ?? new AbortController().signal, pending)
+        const applier = sourceApplier(sessions)
+        if (input.confirmations) {
+          // The reconciliation ledger is built from the native snapshot. Old or
+          // stale substring-only plans must fail instead of mutating a near match.
+          applier.runtime = (mutation, abort) => sessions.runtime.mutate('confirmation-mutate', { ...mutation, lane: 'native' }, abort)
+        }
+        const outcome = await applyReconcileOperations(entry.operations, applier, signal ?? new AbortController().signal, pending)
         const failure = outcome.failures.length === 0 ? undefined : outcome.failures.join('; ')
         const applied = ledger.applied(entry.id, failure, pending.slice(0, outcome.applied))
         if (failure !== undefined) throw new Error(failure)

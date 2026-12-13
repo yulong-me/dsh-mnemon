@@ -1,5 +1,6 @@
 import { isDefaultSourceInstance, isWorkspaceStorageScope, type MnemonSyncAutoBackup } from './protocol.ts'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import type { MemoryConfirmations } from './confirmations.ts'
 import type { HostAgent, HostAgentsService, HostWorkspace, HostWorkspaceRegistry } from './dsh.ts'
 import { MnemonPackManager } from './pack.ts'
 import { MnemonReviewLedger } from './review-ledger.ts'
@@ -35,6 +36,7 @@ export interface MnemonRuntimeGraph {
 }
 
 export interface MnemonAgentRuntimeSource {
+  readonly confirmations?: MemoryConfirmations
   readonly config: ResolvedConfig
   readonly executions: MemoryExecutions
   forAgent(agent: HostAgent, options?: { independent?: boolean }): MnemonRuntimeGraph
@@ -78,7 +80,7 @@ export function memoryGenerationOptions(
         && ((type === 'documents' && allowsParticipation(config, 'documents', 'search', 'automatic'))
           || (type === 'memory-spaces' && allowsParticipation(config, 'memory-spaces', 'recall', 'automatic')))
         ? { bm25IndexPush: true } : {}
-      if (type === 'runtime') return { dataDir: directory, userDataDir: userDirectory, memoryLimitBytes: config.runtimeMemory.memoryLimitBytes, userLimitBytes: config.runtimeMemory.userLimitBytes, deferLowPriority: config.runtimeMemory.deferLowPriority, ...bm25 }
+      if (type === 'runtime') return { confirmationRoot: join(config.storageScope === 'custom' ? directory : globalDirectory, 'confirmed-runtime'), dataDir: directory, userDataDir: userDirectory, memoryLimitBytes: config.runtimeMemory.memoryLimitBytes, userLimitBytes: config.runtimeMemory.userLimitBytes, deferLowPriority: config.runtimeMemory.deferLowPriority, ...bm25 }
       if (type === 'documents') return {
         dataDir: documentsDirectory,
         ...bm25,
@@ -164,6 +166,17 @@ function liveProxy<T extends object>(resolve: () => T): T {
 }
 
 export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
+  confirmations?: MemoryConfirmations
+
+  confirmationWorkspaces() {
+    return (this.workspaceRegistry?.list() ?? []).filter(space => !this.workspaceParticipation(space.path).excluded)
+  }
+
+  confirmationOwner(agent: HostAgent): HostAgent {
+    const owner = agent.session.header?.origin === 'subagent' ? agent.session.header.parentSession : undefined
+    return owner ? this.agents?.get(owner) ?? agent : agent
+  }
+
   readonly executions = new MemoryExecutions(this)
   private current: MnemonRuntimeGraph
   private readonly workspaceGraphs = new Map<string, MnemonRuntimeGraph>()

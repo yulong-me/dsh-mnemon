@@ -74,6 +74,7 @@ export const coreFr: Record<CoreMnemonKey, string> = {
   'turnTail.label': 'Mémoire du tour',
   'turnTail.recall': '{count} rappel(s)',
   'turnTail.write': '{count} écriture(s)',
+  'turnTail.pending': '{count} en attente de confirmation',
   'turnTail.documents': '{count} recherche(s) documentaire(s)',
   'turnTail.inspect': '{count} inspection(s)',
   'turnTail.failed': '{count} échec(s)',

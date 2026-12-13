@@ -85,6 +85,8 @@ export interface TurnMemoryActivity {
   names: string[]
   recalls: number
   writes: number
+  /** Draft receipts in this turn, separate from committed writes and tool failures. */
+  pending?: number
   documentSearches: number
   inspections: number
   failures: number

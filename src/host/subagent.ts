@@ -910,7 +910,8 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
         documentSearch: tools.includes('mnemon_document_search'),
         documentCreate: tools.includes('mnemon_document_create'),
       })
-      const persona = preferred === 'fork' ? base : base.replaceAll('inherited', 'supplied bounded')
+      const persona = (preferred === 'fork' ? base : base.replaceAll('inherited', 'supplied bounded'))
+        + (this.runtimeSource.confirmations ? '\nWrites are proposals only. A pending draft is not committed. After a pending receipt, report skipped with a short explanation that the proposal awaits human confirmation. Never retry the same proposal.' : '')
       const standalone = config.silent && preferred === 'spawn' && admission !== undefined && this.isolatedReviewRunner !== undefined
       const { provider, runId, result } = standalone
         ? await this.runStandaloneReview(parent, prompt, tools, WRITE_SCHEMA, execution.signal, persona, { terminalTools: writers }, admission)
@@ -1109,6 +1110,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     const ptc = ptcGuidance(parent.ctx?.tools, parent, allowedTools)
     const capture = this.openResultCapture('review', outputSchema, signal, recovery, persona, ptc)
     capture.setRunId(sessionId)
+    const releaseConfirmationOwner = this.runtimeSource.confirmations?.bindReview(sessionId, parent)
     this.standaloneReviewIds.add(sessionId)
     let completed: { provider: string; runId: string; result: HostSubagentResult } | undefined
     let failure: unknown
@@ -1144,6 +1146,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       throw failure
     } finally {
       capture.revoke()
+      releaseConfirmationOwner?.()
       this.standaloneReviewIds.delete(sessionId)
       this.finished(sessionId)
       let cleanupFailure: unknown

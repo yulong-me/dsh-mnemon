@@ -48,6 +48,7 @@ import {
   type VersionUpdateResult,
 } from "../host/protocol.ts"
 import { callMnemonRpc } from './remote-rpc.ts'
+import type { ConfirmationRequest, ConfirmationSnapshot } from '../confirmation-contract.ts'
 
 type ComponentChannel<Mode extends 'read' | 'write'> = Mode extends 'read' ? typeof MNEMON_READ_CHANNEL : typeof MNEMON_WRITE_CHANNEL
 
@@ -136,6 +137,10 @@ export class MnemonClient {
 
   status(): Promise<StatusView> {
     return this.call(MNEMON_READ_CHANNEL, 'status', this.scoped())
+  }
+
+  confirmation(request: ConfirmationRequest): Promise<ConfirmationSnapshot> {
+    return this.call(MNEMON_REVIEW_CHANNEL, 'confirmation', this.scoped({ request }))
   }
 
   statusSummary(): Promise<StatusView> {

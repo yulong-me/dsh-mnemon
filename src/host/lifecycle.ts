@@ -21,6 +21,7 @@ import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
 import type { DocumentMutation } from 'dsh-mnemon-source-documents/contracts'
 import { delegatedTaskLine, IdleReviewError, MnemonSubagentCoordinator, type IsolatedReviewRequest } from './subagent.ts'
 import { attachContinuationTurns } from './continuation-turn.ts'
+import { rewriteConfirmationDraft } from './confirmation-rewrite.ts'
 import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
@@ -49,7 +50,7 @@ import { activationOwned, contextIsActive, isInactiveContextError, isCreatingChi
 import { childComposition, startSubagent } from './subagent-start.ts'
 import { subagentFailureDetail } from './subagent-receipts.ts'
 
-type AgentRuntimeSource = Pick<MnemonAgentRuntimeSource, 'config' | 'forAgent' | 'executions' | 'onChanged' | 'memoryParticipation'>
+type AgentRuntimeSource = Pick<MnemonAgentRuntimeSource, 'confirmations' | 'config' | 'forAgent' | 'executions' | 'onChanged' | 'memoryParticipation'>
 
 interface HostDefaultModelService {
   currentSelection(): { provider: string; model: string; reasoningEffort?: string }
@@ -1039,6 +1040,16 @@ export class MnemonLifecycle {
     return this.runTaskAgent('', workspaceRoot, signal, operation, route, 'Mnemon · Skills', { mountPreset: false, readOnly: true })
   }
 
+  async rewriteConfirmation(sessionId: string | undefined, body: string, comment: string, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted()
+    if (!body.trim() || body.length > 10_000 || !comment.trim() || comment.length > 2_000) {
+      throw new Error('请输入正文和修改意见。正文最多 10000 字，评论最多 2000 字。')
+    }
+    return this.runTaskAgent(sessionId?.trim() ?? '', this.workspaceRoot(sessionId), signal,
+      task => rewriteConfirmationDraft(this.ctx.get('llm'), task, body, comment, signal),
+      undefined, 'Mnemon · Revise memory draft', { mountPreset: false, readOnly: true })
+  }
+
   async skillActivity(sessionId: string): Promise<SkillActivitySnapshot> {
     const id = sessionId.trim()
     const unavailable: SkillActivitySnapshot = { available: false, turns: [], reviews: [] }
@@ -1360,10 +1371,11 @@ export class MnemonLifecycle {
         const owner = this.owners.get(agent)?.lifecycle
         if (owner === undefined) this.counters.supervisedRequests += 1
         else owner.markSupervised()
-        const result = await this.coordinator.write(agent, 'supervised-writeback', {
+        const write = () => this.coordinator.write(agent, 'supervised-writeback', {
           content: normalizedContent,
           source: normalizedKey === undefined || normalizedKey === '' ? 'explicit Mnemon tab submission' : 'explicit assistant memory action',
         }, signal)
+        const result = await (this.runtimeSource?.confirmations?.withManualAddition(normalizedContent, write) ?? write())
         return { ...result, sessionId: responseSessionId || agent.id }
       })
     }

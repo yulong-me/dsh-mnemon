@@ -75,6 +75,27 @@ export function memoryReadPresentation(sourceTypeId: string | undefined, operati
   }) as unknown as JsonValue
 }
 
+function isConfirmationDraft(value: unknown): boolean {
+  const receipt = object(value)
+  return receipt?.status === 'pending' && receipt.action === 'candidate' && receipt.committed === false
+    && typeof receipt.draftId === 'string' && receipt.draftId.trim() !== ''
+}
+
+// Older tool/result events did not distinguish review drafts from other uncommitted writes.
+// Read only a single, bounded JSON tool receipt when replaying those events.
+export function recordedConfirmationDraft(message: unknown, callId: string): boolean {
+  const content = object(message)?.content
+  if (!Array.isArray(content) || content.length !== 1) return false
+  let block = object(content[0])
+  if (block?.type === 'tool-result') {
+    if (block.isError === true || (block.toolCallId !== undefined && block.toolCallId !== callId)
+      || !Array.isArray(block.content) || block.content.length !== 1) return false
+    block = object(block.content[0])
+  }
+  if (block?.type !== 'text' || typeof block.text !== 'string' || block.text.length > 4096 || !block.text.includes('"draftId"')) return false
+  try { return isConfirmationDraft(JSON.parse(block.text)) } catch { return false }
+}
+
 export function memoryWritePresentation(sourceTypeId: string | undefined, operationId: string, referenceKey?: 'offerId'): (args: unknown, value: unknown) => JsonValue {
   return (args, value) => ({
     schema: MNEMON_ACTIVITY_SCHEMA,
@@ -82,8 +103,10 @@ export function memoryWritePresentation(sourceTypeId: string | undefined, operat
     operationId,
     ...(sourceTypeId === undefined ? {} : { sourceTypeId }),
     ...(referenceKey === undefined || reference(args, referenceKey) === undefined ? {} : { reference: reference(args, referenceKey)! }),
-    committed: mutationResultCommitted(value) || operationId === 'mutate' && object(value)?.success === true,
-    item: writeItem(args, operationId),
+    ...(isConfirmationDraft(value) ? { committed: false, pending: true } : {
+      committed: mutationResultCommitted(value) || operationId === 'mutate' && object(value)?.success === true,
+      item: writeItem(args, operationId),
+    }),
   }) as unknown as JsonValue
 }
 
@@ -105,7 +128,7 @@ function cleanItem(value: unknown): MemoryActivityItem {
   return { id: entry.id, title: entry.title, ...(entry.excerpt === undefined ? {} : { excerpt: entry.excerpt }) }
 }
 
-export function parseMnemonActivityMeta(value: unknown, callId: string, toolName: string): { read?: MemoryActivityRead; writeback?: MemoryActivityWriteback } {
+export function parseMnemonActivityMeta(value: unknown, callId: string, toolName: string): { read?: MemoryActivityRead; writeback?: MemoryActivityWriteback; pending?: true } {
   const meta = object(value)
   if (meta?.schema !== MNEMON_ACTIVITY_SCHEMA || (meta.kind !== 'read' && meta.kind !== 'write')) return {}
   const operationId = bounded(meta.operationId, 300)
@@ -118,6 +141,7 @@ export function parseMnemonActivityMeta(value: unknown, callId: string, toolName
     if (!Array.isArray(meta.items) || meta.items.length > MAX_ITEMS || !meta.items.every(validItem)) return {}
     return { read: { ...base, items: meta.items.map(cleanItem) } }
   }
+  if (meta.committed === false && meta.pending === true) return { pending: true }
   if (meta.committed !== true || !validItem(meta.item)) return {}
   return { writeback: { ...base, item: cleanItem(meta.item) } }
 }

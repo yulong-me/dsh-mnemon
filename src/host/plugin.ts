@@ -27,6 +27,7 @@ import { skillsSourceFor } from './skill-source.ts'
 import { registerRpc } from './rpc.ts'
 import { hasNativeDirectoryPicker } from './directory-picker.ts'
 import { MnemonSubagentCoordinator } from './subagent.ts'
+import { MemoryConfirmations } from './confirmations.ts'
 import { registerTools } from './tools.ts'
 import { registerMemoryWriteApproval } from './write-approval.ts'
 import { registerSubagentTokenUsage } from './subagent-token-usage.ts'
@@ -79,6 +80,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
     validate: value => validateRuntimeComposition(effectiveConfig(value), extensions),
   })
   const runtime = new LiveMnemonRuntime(createRuntimeGraph(effectiveConfig(settings.get()), undefined, extensions), optionalWorkspaceRegistry(ctx), ctx.agents, extensions)
+  runtime.confirmations = new MemoryConfirmations(runtime)
   runtime.useGitHubAuth(optionalGitHubAuth(ctx))
   const autoBackup = new MnemonAutoBackupScheduler(runtime)
   runtime.useAutoBackup(() => autoBackup.snapshot())

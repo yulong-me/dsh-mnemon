@@ -230,7 +230,8 @@ describe('dsh-mnemon plugin composition', () => {
       expect(last.pushed).toBe(true)
       expect(last.commit).toMatch(/^[a-f0-9]{40}$/u)
     }, { timeout: 20_000 })
-    expect(spawnSync('git', ['show', 'mnemon-sync:mnemon/manifest.json'], { cwd: remote, encoding: 'utf8' }).status).toBe(0)
+    // An explicit bare repository also works with safe.bareRepository=explicit.
+    expect(spawnSync('git', ['--git-dir', remote, 'show', 'mnemon-sync:mnemon/manifest.json'], { cwd: remote, encoding: 'utf8' }).status).toBe(0)
     expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
 
     const syncHandler = handlers.get('/dsh-mnemon-sync')

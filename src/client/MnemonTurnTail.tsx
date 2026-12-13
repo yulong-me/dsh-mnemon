@@ -132,6 +132,7 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
         <span className={css.metrics}>
           {activity.recalls > 0 && <span>{t('turnTail.recall', { count: activity.recalls })}</span>}
           {activity.writes > 0 && <span>{t('turnTail.write', { count: activity.writes })}</span>}
+          {activity.pending !== undefined && activity.pending > 0 && <span>{t('turnTail.pending', { count: activity.pending })}</span>}
           {activity.documentSearches > 0 && <span>{t('turnTail.documents', { count: activity.documentSearches })}</span>}
           {activity.inspections > 0 && <span>{t('turnTail.inspect', { count: activity.inspections })}</span>}
           {activity.failures > 0 && <span className={css.failureMetric}>{t('turnTail.failed', { count: activity.failures })}</span>}

@@ -1,5 +1,5 @@
 import * as projectionSDK from 'dsh-mnemon/extension-sdk'
-import type { MemoryEvidenceItem, MemoryJsonValue, MemorySourceDefinition } from 'dsh-mnemon/contracts'
+import type { MemoryEvidenceItem, MemoryJsonValue, MemoryOperationScope, MemorySourceDefinition } from 'dsh-mnemon/contracts'
 import { createHash, randomUUID } from 'node:crypto'
 import { COMPOSABLE_MEMORY_API_VERSION } from 'dsh-mnemon/contracts'
 import { defineMemorySource, createMemoryMutationReceipt as receipt, memoryInputRecord as record, memoryInputStringArray as stringArray, memoryInputText as text, truncateMemoryText as truncate } from 'dsh-mnemon/extension-sdk'
@@ -7,6 +7,7 @@ import { resolveGitBranch } from './git-branch.ts'
 import { normalizeRuntimeBranches, RuntimeMemoryController } from './controller.ts'
 import type { RuntimeMemoryAction, RuntimeMemoryCompactedEntry, RuntimeMemoryEntry, RuntimeMemoryImportance, RuntimeMemoryMutation, RuntimeMemoryTarget } from './contracts.ts'
 import { runtimeSourceConfig, type Config } from './config.ts'
+import { ConfirmationLanes } from './confirmation-lanes.ts'
 
 const ACTIONS = new Set<RuntimeMemoryAction>(['add', 'replace', 'remove'])
 const TARGETS = new Set<RuntimeMemoryTarget>(['memory', 'user'])
@@ -99,6 +100,8 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
       { memory: effective.memoryLimitBytes, user: effective.userLimitBytes },
       { effectiveDataDir: () => effective.userDataDir },
     )
+    const root = context.configuration?.confirmationRoot
+    const confirmations = typeof root === 'string' ? new ConfirmationLanes(root, controller) : undefined
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
     const searchable = effective.deferLowPriority || effective.bm25Recall
     const entryDigest = (entry: RuntimeMemoryEntry) => digest([entry.target, entry.content, entry.importance, entry.branches ?? [], ...(entry.pinned === true ? [true] : [])])
@@ -106,13 +109,14 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
     const projectionDigests = (
       branch: string | undefined,
       current: ReturnType<RuntimeMemoryController['contextProjection']>,
+      directories: string[],
     ): CachedProjectionDigests => {
-      const key = `${current.revision}\0${branch ?? ''}`
+      const key = `${current.revision}\0${branch ?? ''}\0${directories.join('\0')}`
       const cached = digestCache.get(key)
       if (cached !== undefined && cached.snapshot.branchVisibility === current.branchVisibility) return cached
       const snapshot = {
         version: 1,
-        scope: digest([effective.dataDir, effective.userDataDir, branch ?? null, ...(effective.deferLowPriority ? [true] : [])]),
+        scope: digest([effective.dataDir, effective.userDataDir, branch ?? null, ...(effective.deferLowPriority ? [true] : []), ...directories]),
         branchVisibility: current.branchVisibility,
         entries: current.entries.map(entryDigest).sort(),
       }
@@ -130,10 +134,11 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
       digestCache.set(key, computed)
       return computed
     }
-    const projection = (workspaceId?: string) => {
-      const branch = resolveGitBranch(workspaceId)
-      const current = controller.contextProjection(branch, effective.deferLowPriority, effective.bm25Recall)
-      const digests = projectionDigests(branch, current)
+    const projection = (scope: MemoryOperationScope) => {
+      const branch = resolveGitBranch(scope.workspaceId)
+      const extra = confirmations?.read(scope) ?? []
+      const current = controller.contextProjection(branch, effective.deferLowPriority, effective.bm25Recall, extra.flatMap(item => item.entries))
+      const digests = projectionDigests(branch, current, extra.map(item => item.directory))
       return {
         ...current,
         snapshot: { ...digests.snapshot, entries: [...digests.snapshot.entries] },
@@ -148,7 +153,7 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
           sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'runtime', role: 'working-context', availability: 'ready',
           revision: controller.snapshot().revision, capabilities: ['status', 'project', 'write'], routeIds: [], actionIds: ['mutate'],
         }
-        const current = projection(request.scope.workspaceId)
+        const current = projection(request.scope)
         prepared.set(request.scope, current)
         return {
           sourceInstanceKey: context.sourceInstanceKey,
@@ -164,7 +169,7 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
       },
       project(request) {
         if (!request.includeProjection && !searchable) return { fragments: [] }
-        const current = prepared.get(request.scope) ?? projection(request.scope.workspaceId)
+        const current = prepared.get(request.scope) ?? projection(request.scope)
         prepared.delete(request.scope)
         if (current.revision !== request.expectedRevision) throw new Error('Runtime projection revision changed during composition')
         if (request.includeProjection && current.minimumCharacters > request.maxCharacters) throw new Error(`Pinned Runtime entries need ${current.minimumCharacters} projection characters, but the View grants ${request.maxCharacters}. Unpin entries or increase the View budget; pinned entries were not truncated.`)
@@ -234,6 +239,16 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
       async manage(request) {
         const input = request.input === null ? {} : record(request.input, 'Runtime Memory management')
         if (request.mode === 'read') {
+          if (confirmations && request.operation === 'confirmation-snapshot') {
+            const native = controller.snapshot()
+            const entries = [
+              ...native.entries.map(entry => ({ ...entry, lane: 'native' })),
+              ...confirmations.read(request.scope).flatMap(({ lane, entries }) => entries.map(entry => ({ ...entry, lane }))),
+            ]
+            // Management revisions fence native capacity/compaction. Supplementary edits are
+            // independently fenced by their original full text and exact branch set under lock.
+            return { revision: native.revision, value: { entries } as unknown as MemoryJsonValue }
+          }
           if (request.operation === 'snapshot') {
             const snapshot = controller.snapshot()
             return { revision: snapshot.revision, value: snapshot as unknown as MemoryJsonValue }
@@ -248,6 +263,16 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
           throw new Error('unsupported Runtime management read operation: ' + request.operation)
         }
         if (!request.confirmed) throw new Error('Runtime management mutation requires explicit confirmation')
+        if (confirmations && request.operation === 'confirmation-mutate') {
+          request.signal?.throwIfAborted()
+          const mutation = runtimeMutation(request.input, true)
+          if (mutation.action !== 'add' && mutation.oldText !== (input.oldText ?? input.old_text)) {
+            throw new Error('原记忆已变更，请刷新后重试。')
+          }
+          const committed = await confirmations.mutate(request.scope, input.lane, mutation)
+          return { revision: input.lane === 'native' ? committed.revision : controller.snapshot().revision,
+            value: committed.result as unknown as MemoryJsonValue }
+        }
         if (request.operation === 'mutate') {
           const committed = await controller.mutateCommitted(runtimeMutation(request.input, true), { preserveImportance: input.preserveImportance === true })
           return { revision: committed.revision, value: committed.result as unknown as MemoryJsonValue }

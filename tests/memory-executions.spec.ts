@@ -491,6 +491,49 @@ describe('TurnActivityProjection and activity presentation', () => {
   }
 
   describe('TurnActivityProjection', () => {
+    it('counts confirmation drafts separately, including generic writes, without projecting draft content', () => {
+      const receipt = { status: 'pending', action: 'candidate', committed: false, draftId: 'private-id' }
+      const meta = namedToolPresentation('mnemon_runtime_memory')({ target: 'user', content: 'Private suggestion' }, receipt)
+      const generic = memoryWritePresentation(undefined, 'view-action', 'offerId')({ offerId: 'view:1', input: { content: 'Private suggestion' } }, receipt)
+      expect(meta).toMatchObject({ committed: false, pending: true })
+      expect(JSON.stringify([meta, generic])).not.toMatch(/Private suggestion|private-id/)
+      const events = [
+        call(1, 1, 'draft', 'mnemon_runtime_memory'), result(2, 1, 'draft', false, meta),
+        call(3, 1, 'generic', 'mnemon_view_action'), result(4, 1, 'generic', false, generic),
+      ]
+      const projection = new TurnActivityProjection()
+      const drafts = projection.snapshot(events).activities[0]!
+      expect(drafts).toMatchObject({ count: 2, pending: 2, writes: 0, failures: 0, writebacks: [] })
+      const committed = namedToolPresentation('mnemon_runtime_memory')({ content: 'Approved' }, { success: true })
+      events.push(
+        call(5, 1, 'known', 'mnemon_runtime_memory'), result(6, 1, 'known', false, committed),
+        call(7, 1, 'failed', 'mnemon_remember'), result(8, 1, 'failed', true, meta),
+        call(9, 1, 'read', 'mnemon_recall'), result(10, 1, 'read'),
+      )
+      expect(projection.snapshot(events).activities[0]).toMatchObject({
+        count: 5, pending: 2, writes: 1, failures: 1, recalls: 1, writebacks: [{ item: { title: 'Approved' } }],
+      })
+      expect(drafts).toMatchObject({ count: 2, pending: 2, writes: 0 })
+    })
+
+    it('replays old draft receipts without interpreting arbitrary output as a confirmation request', () => {
+      const receipt = { status: 'pending', action: 'candidate', committed: false, draftId: 'local-id' }
+      function replay(value: unknown, nested = true, name = 'mnemon_remember') {
+        const meta = { schema: 'dsh-mnemon.activity/v1', kind: 'write', operationId: 'remember', committed: false }
+        const event = result(2, 1, 'old', false, meta)
+        const content = [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+        event.data.message = { source: { callId: 'old' }, content: nested ? [{ type: 'tool-result', content, toolCallId: 'old' }] : content }
+        return new TurnActivityProjection().snapshot([call(1, 1, 'old', name), event]).activities[0]!
+      }
+      expect(replay(receipt)).toMatchObject({ pending: 1, writes: 0, failures: 0 })
+      expect(replay(receipt, false)).toMatchObject({ pending: 1, writes: 0, failures: 0 })
+      expect(replay(receipt, true, 'mnemon_recall')).toMatchObject({ recalls: 1 })
+      for (const value of [{ ...receipt, draftId: '' }, { ...receipt, committed: true }, { ...receipt, action: 'queued' },
+        { ...receipt, status: 'accepted' }, { summary: JSON.stringify(receipt) }]) {
+        expect(replay(value)).not.toHaveProperty('pending')
+      }
+    })
+
     it('counts only settled successes by semantic category and reports failures separately', () => {
       const projection = new TurnActivityProjection()
       const events = [

@@ -74,6 +74,7 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'turnTail.label': 'このターンのメモリ',
   'turnTail.recall': '想起 {count}',
   'turnTail.write': '書き込み {count}',
+  'turnTail.pending': '確認待ち {count}',
   'turnTail.documents': 'ドキュメント検索 {count}',
   'turnTail.inspect': '確認 {count}',
   'turnTail.failed': '失敗 {count}',

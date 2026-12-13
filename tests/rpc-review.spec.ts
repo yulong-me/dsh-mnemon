@@ -683,7 +683,7 @@ describe('Mnemon memory reconciliation', () => {
       expect(result.action).toBe('planned')
       expect(result.operations).toEqual([
         { kind: 'runtime-add', target: 'memory', content: 'Keep the changelog short', importance: 'low', reason: 'new' },
-        { kind: 'runtime-replace', target: 'user', oldText: 'short answers', content: 'Prefer concise answers', branches: ['main'], reason: 'merge' },
+        { kind: 'runtime-replace', target: 'user', oldText: 'Prefer short answers', content: 'Prefer concise answers', branches: ['main'], reason: 'merge' },
         { kind: 'runtime-remove', target: 'user', oldText: 'Prefer short answers', reason: 'duplicate' },
         { kind: 'document-archive', documentId: 'doc-1', reason: 'superseded' },
       ])

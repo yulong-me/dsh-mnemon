@@ -1,7 +1,7 @@
 import { SessionEventCursor } from './session-events.ts'
 import type { HostSession, HostSessionEvent } from "./dsh.ts"
 import { memoryTool, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from "./protocol.ts"
-import { parseMnemonActivityMeta } from './activity-presentation.ts'
+import { parseMnemonActivityMeta, recordedConfirmationDraft } from './activity-presentation.ts'
 
 export type { TurnMemoryActivity, TurnMemoryActivitySnapshot } from "./protocol.ts"
 
@@ -129,6 +129,11 @@ export class TurnActivityProjection {
       return
     }
     const semantic = parseMnemonActivityMeta(event.data.meta, callId, call.name)
+    if (memoryTool(call.name)?.kind === 'write' && !semantic.writeback
+      && (semantic.pending || recordedConfirmationDraft(event.data.message, callId))) {
+      activity.pending = (activity.pending ?? 0) + 1
+      return
+    }
     if (semantic.read !== undefined) activity.retrieved.push(semantic.read)
     if (semantic.writeback !== undefined) activity.writebacks.push(semantic.writeback)
     const counted = counter(call.name)

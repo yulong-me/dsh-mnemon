@@ -1,0 +1,35 @@
+.operation {
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.operation + .operation {
+  border-top: 1px solid var(--dsw-alias-border-l4);
+}
+
+.operation span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.operation > button {
+  justify-self: end;
+  margin-top: 6px;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px;
+}
+
+.compare > div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+}
+
+.compare small {
+  margin-bottom: 4px;
+}

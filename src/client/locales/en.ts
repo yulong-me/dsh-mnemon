@@ -74,6 +74,7 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'turnTail.label': 'Turn memory',
   'turnTail.recall': 'recalled {count}',
   'turnTail.write': 'wrote {count}',
+  'turnTail.pending': 'awaiting confirmation {count}',
   'turnTail.documents': 'document search {count}',
   'turnTail.inspect': 'inspected {count}',
   'turnTail.failed': 'failed {count}',

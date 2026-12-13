@@ -91,7 +91,7 @@ export function registerTools(ctx: HostContextShape, runtimeSource: MnemonAgentR
         registered.get(tool.name)?.()
         registered.delete(tool.name)
       } else if (!registered.has(tool.name)) {
-        const dispose = ctx.tools.register(tool)
+        const dispose = ctx.tools.register(runtimeSource.confirmations?.wrap(tool) ?? tool)
         if (typeof dispose !== 'function') throw new Error('dsh-mnemon tool registration did not return a disposer: ' + tool.name)
         registered.set(tool.name, dispose as () => unknown)
       }

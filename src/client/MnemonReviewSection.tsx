@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
-import { Button, Checkbox, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ClientConnectionHandle, type MnemonReconcileOperation, type MnemonReviewEntry, type MnemonReviewLedgerView, type MnemonReviewStatus } from '../host/protocol.ts'
 import { MnemonClient } from './api.ts'
 import { Reveal } from './feedback.tsx'
-import type { MnemonTranslate } from './locales.ts'
+import { MNEMON_LOCALE_IDS, resolveMnemonLocale, translateFor, type MnemonTranslate } from './locales.ts'
 import { MnemonDialog } from './MnemonDialog.tsx'
 import css from './MnemonSettingsCard.module.css'
-import { message } from './page-kit.tsx'
+import { message, useLocale, useLocalePreference } from './page-kit.tsx'
+import review from './MnemonReviewSection.module.css'
 import { SettingRow } from './settings-controls.tsx'
 
 export interface MnemonReviewSectionProps {
@@ -31,9 +32,15 @@ export const STATUS_TONE: Record<MnemonReviewStatus, 'warning' | 'success' | 'qu
   rejected: 'quiet',
 }
 
-function brief(value: string, max: number): string {
-  const text = value.replace(/\s+/gu, ' ').trim()
-  return text.length <= max ? text : text.slice(0, max - 1) + '…'
+const actions = {
+  zh: { add: '记住', replace: '确认替换', remove: '确认删除', archive: '归档', before: '原文', after: '新内容' },
+  en: { add: 'Remember', replace: 'Confirm replacement', remove: 'Confirm deletion', archive: 'Archive', before: 'Original', after: 'Proposed' },
+  ja: { add: '記憶する', replace: '置換を確定', remove: '削除を確定', archive: 'アーカイブ', before: '元の内容', after: '変更案' },
+  es: { add: 'Recordar', replace: 'Confirmar sustitución', remove: 'Confirmar eliminación', archive: 'Archivar', before: 'Original', after: 'Propuesta' },
+  fr: { add: 'Mémoriser', replace: 'Confirmer le remplacement', remove: 'Confirmer la suppression', archive: 'Archiver', before: 'Original', after: 'Proposition' },
+  de: { add: 'Merken', replace: 'Ersetzen bestätigen', remove: 'Löschen bestätigen', archive: 'Archivieren', before: 'Original', after: 'Vorschlag' },
+  ru: { add: 'Запомнить', replace: 'Подтвердить замену', remove: 'Подтвердить удаление', archive: 'В архив', before: 'Исходный текст', after: 'Предложение' },
+  pt: { add: 'Lembrar', replace: 'Confirmar substituição', remove: 'Confirmar exclusão', archive: 'Arquivar', before: 'Original', after: 'Proposta' },
 }
 
 function targetName(t: MnemonTranslate, target: 'memory' | 'user'): string {
@@ -42,9 +49,9 @@ function targetName(t: MnemonTranslate, target: 'memory' | 'user'): string {
 
 export function operationText(t: MnemonTranslate, operation: MnemonReconcileOperation): string {
   switch (operation.kind) {
-    case 'runtime-add': return t('review.opAdd', { target: targetName(t, operation.target), content: brief(operation.content, 160) })
-    case 'runtime-replace': return t('review.opReplace', { target: targetName(t, operation.target), from: brief(operation.oldText, 80), to: brief(operation.content, 160) })
-    case 'runtime-remove': return t('review.opRemove', { target: targetName(t, operation.target), text: brief(operation.oldText, 160) })
+    case 'runtime-add': return t('review.opAdd', { target: targetName(t, operation.target), content: operation.content })
+    case 'runtime-replace': return t('review.opReplace', { target: targetName(t, operation.target), from: operation.oldText, to: operation.content })
+    case 'runtime-remove': return t('review.opRemove', { target: targetName(t, operation.target), text: operation.oldText })
     case 'document-archive': return t('review.opArchive', { id: operation.documentId })
   }
 }
@@ -56,6 +63,8 @@ function stamp(value: string): string {
 
 export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Element {
   const { t } = props
+  const preference = useLocalePreference(useLocale())
+  const labels = actions[MNEMON_LOCALE_IDS.find(id => translateFor(id) === t) ?? resolveMnemonLocale(preference)]
   const client = useMemo(
     () => props.client ?? (props.connection === undefined ? null : new MnemonClient(props.connection, props.sessionId, props.workspaceId)),
     [props.client, props.connection, props.sessionId, props.workspaceId],
@@ -64,11 +73,9 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
   const [openId, setOpenId] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  const [complaint, setComplaint] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [opinion, setOpinion] = useState('')
   const [guidance, setGuidance] = useState('')
-  const [chosen, setChosen] = useState<Record<string, number[]>>({})
   const [historyOpen, setHistoryOpen] = useState(false)
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -81,47 +88,22 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
     let active = true
     client.reviewLedger()
       .then(value => { if (active) setLedger(value) })
-      .catch(reason => { if (active) setFailed(message(reason)) })
+      .catch(reason => { if (active) setFailed(t('review.failed', { error: message(reason) })) })
     return () => { active = false }
-  }, [client])
+  }, [client, t])
 
-  const submit = (id: string, work: (api: MnemonClient) => Promise<unknown>): void => {
+  const submit = (id: string, work: (api: MnemonClient) => Promise<unknown>, failure = 'review.failed'): void => {
     if (client === null) return
     setBusy(id)
     setFailed(null)
-    setComplaint(null)
     setNotice(null)
-    void work(client).then(refresh).catch(reason => setFailed(message(reason))).finally(() => setBusy(null))
-  }
-
-  const restOf = (entry: MnemonReviewEntry): number[] => {
-    const done = entry.appliedOperations
-    if (done === undefined || done.length === 0) return entry.operations.map((_operation, index) => index)
-    const doneSet = new Set(done)
-    const remaining: number[] = []
-    for (let index = 0; index < entry.operations.length; index += 1) {
-      if (!doneSet.has(index)) remaining.push(index)
-    }
-    return remaining
-  }
-
-  const selectionOf = (entry: MnemonReviewEntry, remaining?: number[]): number[] => chosen[entry.id] ?? remaining ?? restOf(entry)
-
-  const keep = (entry: MnemonReviewEntry, next: number[]): void => {
-    setChosen(previous => ({ ...previous, [entry.id]: next.sort((left, right) => left - right) }))
-  }
-
-  const toggle = (entry: MnemonReviewEntry, index: number): void => {
-    const current = selectionOf(entry)
-    const selectedSet = new Set(current)
-    keep(entry, selectedSet.has(index) ? current.filter(item => item !== index) : [...current, index])
+    void work(client).then(refresh).catch(reason => setFailed(t(failure, { error: message(reason) }))).finally(() => setBusy(null))
   }
 
   const runReconcile = (): void => {
     if (client === null) return
     setBusy('reconcile')
     setFailed(null)
-    setComplaint(null)
     setNotice(null)
     void client.reconcile(guidance)
       .then(async result => {
@@ -131,7 +113,7 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
         setNotice(parts.join(' '))
         setLedger(await client.reviewLedger())
       })
-      .catch(reason => setFailed(message(reason)))
+      .catch(reason => setFailed(t('review.failed', { error: message(reason) })))
       .finally(() => setBusy(null))
   }
 
@@ -144,21 +126,21 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
     }))
   }
 
-  const apply = (entry: MnemonReviewEntry): void => {
-    const selection = selectionOf(entry)
-    if (selection.length === 0) { setComplaint(t('review.noSelection')); return }
-    submit(entry.id, api => api.applyReview(entry.id, selection).finally(() => props.onApplied?.()).then(result => {
-      setNotice(t('review.applied', { count: result.applied }))
-      setChosen(previous => {
-        const next = { ...previous }
-        delete next[entry.id]
-        return next
-      })
-    }))
+  const apply = (entry: MnemonReviewEntry, index: number): void => {
+    if (busy !== null || props.disabled || entry.status !== 'accepted' || entry.appliedOperations?.includes(index)) return
+    submit(entry.id + '#' + index, async api => {
+      const result = await api.applyReview(entry.id, [index])
+      setLedger(previous => previous && { ...previous, entries: previous.entries.map(item => item.id === entry.id ? result.entry : item) })
+      if (result.applied > 0) {
+        setNotice(t('review.applied', { count: result.applied }))
+        props.onApplied?.()
+      } else if (result.failures.length) {
+        setFailed(t('review.applyFailed', { error: result.failures.join(' ') }))
+      }
+    }, 'review.applyFailed')
   }
 
   const entries = ledger?.entries ?? []
-  const pending = ledger?.pending ?? 0
   const finished = (entry: MnemonReviewEntry): boolean => (entry.appliedOperations ?? []).length >= entry.operations.length
   const history: MnemonReviewEntry[] = []
   const current: MnemonReviewEntry[] = []
@@ -169,13 +151,13 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
       current.push(entry)
     }
   }
+  const pending = current.reduce((count, entry) => entry.status === 'rejected' ? count
+    : count + entry.operations.length - (entry.appliedOperations?.length ?? 0), 0)
   const renderEntry = (entry: MnemonReviewEntry): JSX.Element => {
     const open = openId === entry.id
-    const remaining = restOf(entry)
-    const selection = selectionOf(entry, remaining)
     const appliedCount = entry.appliedOperations?.length ?? 0
     const appliedSet = open ? new Set(entry.appliedOperations) : undefined
-    const selectedSet = open && entry.status === 'accepted' ? new Set(selection) : undefined
+    const complete = entry.appliedAt !== undefined && entry.appliedOperations === undefined || finished(entry)
     return <div key={entry.id} className={css.reviewEntry} data-status={entry.status}>
       <header>
         <div className={css.reviewTitle}>
@@ -186,16 +168,11 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
           <Button variant="ghost" size="sm" onClick={() => { setOpenId(open ? null : entry.id) }}>{open ? t('review.collapse') : t('review.expand')}</Button>
           {entry.status === 'pending' && <>
             <Button variant="outline" size="sm" disabled={busy !== null}
-              onClick={() => { submit(entry.id, api => api.decideReview(entry.id, 'accepted')) }}>{t('review.accept')}</Button>
+              onClick={() => { setOpenId(entry.id); submit(entry.id, api => api.decideReview(entry.id, 'accepted')) }}>{t('review.accept')}</Button>
             <Button variant="ghost" size="sm" disabled={busy !== null}
               onClick={() => { submit(entry.id, api => api.decideReview(entry.id, 'rejected')) }}>{t('review.reject')}</Button>
           </>}
-          {entry.status === 'accepted' && <Button variant="primary" size="sm" disabled={busy !== null || props.disabled}
-            onClick={() => { apply(entry) }}>
-            {busy === entry.id
-              ? t('review.applying')
-              : selection.length > 0 && selection.length < remaining.length ? t('review.applyCount', { count: selection.length }) : t('review.apply')}</Button>}
-          {entry.status !== 'pending' && <Button variant="ghost" size="sm" disabled={busy !== null}
+          {entry.status !== 'pending' && !complete && appliedCount === 0 && <Button variant="ghost" size="sm" disabled={busy !== null}
             onClick={() => { submit(entry.id, api => api.reopenReview(entry.id)) }}>{t('review.reopen')}</Button>}
         </div>
       </header>
@@ -207,32 +184,26 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
       {entry.status === 'rejected' && <small>{t('review.rejectedHint')}</small>}
       <Reveal>{open && <div className={css.reviewDetails}>
         <p>{entry.summary}</p>
-        {entry.status === 'accepted' && <div className={css.reviewSelection}>
-          <small>{t('review.selectHint')}</small>
-          <div className={css.rowActions}>
-            <span className={css.reviewSelected}>{t('review.selected', { count: selection.length, total: remaining.length })}</span>
-            <Button variant="ghost" size="sm" disabled={busy !== null}
-              onClick={() => { keep(entry, remaining) }}>{t('review.selectAll')}</Button>
-            <Button variant="ghost" size="sm" disabled={busy !== null}
-              onClick={() => { keep(entry, []) }}>{t('review.selectNone')}</Button>
-          </div>
-        </div>}
         <ol className={css.reviewOperations}>
           {entry.operations.map((operation, index) => {
-            const isApplied = appliedSet!.has(index)
-            return <li key={index} data-applied={isApplied}>
-              {isApplied
-                ? <span>{operationText(t, operation)}</span>
-                : entry.status === 'accepted'
-                  ? <Checkbox
-                      className={css.reviewOperationCheckbox}
-                      checked={selectedSet!.has(index)}
-                      disabled={busy !== null}
-                      label={operationText(t, operation)}
-                      onChange={() => { toggle(entry, index) }}
-                    />
-                  : <span>{operationText(t, operation)}</span>}
+            const isApplied = complete || appliedSet!.has(index)
+            const action = operation.kind === 'runtime-add' ? labels.add : operation.kind === 'runtime-replace' ? labels.replace
+              : operation.kind === 'runtime-remove' ? labels.remove : labels.archive
+            return <li key={index} data-applied={isApplied} className={review.operation}>
+              {operation.kind === 'runtime-replace' ? <>
+                <small>{targetName(t, operation.target)}</small>
+                <div className={review.compare}>
+                  <div><small>{labels.before}</small><span>{operation.oldText}</span></div>
+                  <div><small>{labels.after}</small><span>{operation.content}</span></div>
+                </div>
+              </> : <span>{operationText(t, operation)}</span>}
+              {'branches' in operation && operation.branches?.length ? <small>{operation.branches.join(', ')}</small> : null}
               <small>{operation.reason}</small>
+              {!isApplied && entry.status === 'accepted' &&
+                <Button variant={operation.kind === 'runtime-remove' ? 'outline' : 'primary'} size="sm"
+                  disabled={busy !== null || props.disabled} onClick={() => apply(entry, index)}>
+                  {busy === entry.id + '#' + index ? t('review.applying') : action}
+                </Button>}
             </li>
           })}
         </ol>
@@ -273,8 +244,7 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
     <div className={css.syncState} aria-live="polite">
       <span>{pending === 0 ? t('review.empty') : t('review.pending', { count: pending })}</span>
     </div>
-    <Reveal>{complaint !== null && <p className={css.error} role="alert">{complaint}</p>}</Reveal>
-    <Reveal>{failed !== null && <p className={css.error} role="alert">{t('review.failed', { error: failed })}</p>}</Reveal>
+    <Reveal>{failed !== null && <p className={css.error} role="alert">{failed}</p>}</Reveal>
     <Reveal>{notice !== null && <p className={css.syncSuccess} role="status">{notice}</p>}</Reveal>
     {history.length > 0 && <div className={css.rowActions}>
       <Button variant="ghost" size="sm" onClick={() => { setHistoryOpen(true) }}>

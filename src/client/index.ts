@@ -23,6 +23,7 @@ import { MnemonPluginActions, MNEMON_PACKAGE_NAME } from './MnemonPluginActions.
 import { MnemonRowHead, MnemonRowHeadSeat } from './row-head.tsx'
 import { MnemonSettingsTabSeat } from './settings-tab-seat.ts'
 import { MnemonSaveAction } from './MnemonSaveAction.tsx'
+import { MemoryConfirmationDock } from './MemoryConfirmationDock.tsx'
 import { MnemonActionSeat } from './action-seat.ts'
 import { MnemonComponentListSeat } from './component-list-seat.ts'
 import { reopenAfterStarterUpdate } from './starter-update.ts'
@@ -368,6 +369,17 @@ export function apply(rawContext: unknown): void {
     'conversation.session.header.lineage',
     () => mountSubagentTokenUsageOverride(ctx),
   )
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'dsh-mnemon/memory-confirmation',
+    order: 30,
+    locale: namespace,
+    inject: (sessionId: unknown) => ({
+      ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+      connection: ctx.connection,
+      sessions: ctx.sessions.list,
+    }),
+  }, MemoryConfirmationDock))
   let activeMemoryWorkspace: { mode: MnemonDisplayMode; dispose: () => void } | undefined
   const reconcileMemoryWorkspace = (): void => {
     const snapshot = settings.getSnapshot()

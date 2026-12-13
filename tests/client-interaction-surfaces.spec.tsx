@@ -124,6 +124,16 @@ describe('conversation interaction surfaces', () => {
     expect(rpcCall).toHaveBeenCalledWith('/dsh-mnemon-read', 'turn-activities', { sessionId: 'session-a' })
   })
 
+  it('shows an unconfirmed draft separately from saved and failed memory operations', async () => {
+    const rpcCall = vi.fn(async () => ({ ok: true as const, value: {
+      cursor: 12, activities: [{ turn: 2, count: 1, names: ['mnemon_runtime_memory'], pending: 1, recalls: 0, writes: 0, documentSearches: 0, inspections: 0, failures: 0 }],
+    } }))
+    render(<MnemonTurnTail turn={{ turn: 2, status: 'closed' }} seq={12} openFile={vi.fn()} sessionId="session-a" connection={{ rpc: { call: rpcCall }, isLoopback: true } as ClientConnectionHandle} localeRuntime={localeRuntime} t={translateZh} />)
+    const bar = await screen.findByRole('button', { name: /本回合记忆/ })
+    expect(bar.textContent).toContain('待确认 1')
+    expect(bar.textContent).not.toMatch(/写入|失败/)
+  })
+
   it('hides a completed turn with no memory activity', async () => {
     const rpcCall = vi.fn(async () => ({ ok: true as const, value: { cursor: 12, activities: [] } }))
     render(<MnemonTurnTail turn={{ turn: 2, status: 'closed' }} seq={12} openFile={vi.fn()} sessionId="session-a" connection={{ rpc: { call: rpcCall }, isLoopback: true } as ClientConnectionHandle} localeRuntime={localeRuntime} t={translate} />)

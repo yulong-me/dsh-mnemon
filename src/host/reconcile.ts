@@ -217,7 +217,7 @@ interface TargetEntryIndex {
 
 interface ReconcileEvidenceIndex {
   document(id: string): DocumentSnapshot['documents'][number] | undefined
-  addresses(scope: 'memory' | 'user', oldText: string): 'ok' | 'missing' | 'ambiguous'
+  addresses(scope: 'memory' | 'user', oldText: string): { full: string } | 'missing' | 'ambiguous'
 }
 
 function createEvidenceIndex(evidence: MnemonReconcileEvidence): ReconcileEvidenceIndex {
@@ -248,16 +248,16 @@ function createEvidenceIndex(evidence: MnemonReconcileEvidence): ReconcileEviden
     addresses(scope: 'memory' | 'user', oldText: string) {
       const bucket = ensureRuntime()[scope]
       const exactCount = bucket.exactCounts.get(oldText) ?? 0
-      if (exactCount === 1) return 'ok'
+      if (exactCount === 1) return { full: oldText }
       if (exactCount > 1) return 'ambiguous'
-      let matches = 0
+      let matched: string | undefined
       for (const content of bucket.contents) {
         if (content.includes(oldText)) {
-          matches += 1
-          if (matches > 1) return 'ambiguous'
+          if (matched !== undefined) return 'ambiguous'
+          matched = content
         }
       }
-      return matches === 1 ? 'ok' : 'missing'
+      return matched === undefined ? 'missing' : { full: matched }
     },
   }
 }
@@ -311,10 +311,12 @@ function parseOperation(value: unknown, index: number, lookup: ReconcileEvidence
     const scopeBranches = branches(operation.branches, index)
     return { kind, target: scope, content, importance: level, ...(scopeBranches === undefined ? {} : { branches: scopeBranches }), reason }
   }
-  const oldText = body(operation.oldText, index, 'oldText')
-  const address = lookup.addresses(scope, oldText)
-  if (address === 'missing') throw new Error(`reconcile operation ${index} addresses no ${scope} entry containing ${JSON.stringify(oldText)}`)
+  const hint = body(operation.oldText, index, 'oldText')
+  const address = lookup.addresses(scope, hint)
+  if (address === 'missing') throw new Error(`reconcile operation ${index} addresses no ${scope} entry containing ${JSON.stringify(hint)}`)
   if (address === 'ambiguous') throw new Error(`reconcile operation ${index} addresses more than one ${scope} entry; use a unique substring`)
+  // The user reviews the entire original entry. Never persist only the model's lookup hint.
+  const oldText = address.full
   if (kind === 'runtime-remove') return { kind, target: scope, oldText, reason }
   const content = body(operation.content, index, 'content')
   const level = importance(operation.importance, index, false)

@@ -425,19 +425,22 @@ function prepareMutation(
   request: RuntimeMemoryMutation,
   now: string,
   preserveImportance = false,
+  exact = false,
 ): PreparedRuntimeMemoryMutation {
   if (!isTarget(request.target)) throw new Error('target must be memory or user')
   if (!['add', 'replace', 'remove'].includes(request.action)) throw new Error('action must be add, replace, or remove')
   if (request.importance !== undefined && !isImportance(request.importance)) throw new Error('importance must be critical, normal, or low')
   if (request.target === 'user' && request.branches !== undefined) throw new Error('branches applies to target=memory only')
   const branchScope = request.branches === undefined ? undefined : normalizeRuntimeBranches(request.branches)
-  const selection = selectedBranches(request.target, request.matchBranches)
+  const selection = selectedBranches(request.target, request.matchBranches
+    ?? (exact && request.target === 'memory' && request.action !== 'add' ? [] : undefined))
   const entries = before.map(cloneEntry)
 
   if (request.action === 'add') {
     if (selection !== undefined) throw new Error('matchBranches applies to replace and remove only')
     const { content, bytes } = normalizeContentWithBytes(request.content, 'content', () => missingMutationFieldError('add', request.target, 'content'))
-    const duplicate = entries.find(entry => entry.target === request.target && entry.content === content)
+    const duplicate = entries.find(entry => entry.target === request.target && entry.content === content
+      && (!exact || sortedBranchKey(entry.branches) === sortedBranchKey(branchScope)))
     if (duplicate !== undefined) {
       return {
         changed: false,
@@ -478,7 +481,8 @@ function prepareMutation(
     .map((entry, index) => entry.target === request.target && entry.content.includes(oldText) && matchesSelectedBranches(entry, selection) ? index : -1)
     .filter(index => index >= 0)
   const exactMatches = substringMatches.filter(index => entries[index]!.content === oldText)
-  const matches = exactMatches.length > 0 || selection !== undefined ? exactMatches : substringMatches
+  const matches = exactMatches.length > 0 || selection !== undefined || exact ? exactMatches : substringMatches
+  if (exact && (matches.length !== 1 || oldText !== request.oldText)) throw new Error('原记忆或适用分支已变更，请刷新后重试。')
   if (matches.length === 0 && selection !== undefined) throw new Error('No exact working-memory entry matches this branch scope. Reload and retry.')
   if (matches.length === 0) throw new Error(`No ${request.target} entry contains ${JSON.stringify(oldText)}.`)
   if (matches.length > 1) throw new Error(`Multiple ${request.target} entries contain ${JSON.stringify(oldText)}; use a unique substring.`)
@@ -647,6 +651,7 @@ export class RuntimeMemoryController {
     private readonly now: () => Date = () => new Date(),
     limits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS,
     userRunner?: RuntimeMemoryStorage,
+    initialize = true,
   ) {
     for (const [target, limit] of Object.entries(limits)) {
       if (!Number.isInteger(limit) || limit < 1 || limit > MAX_RUNTIME_MEMORY_LIMIT_BYTES) {
@@ -664,10 +669,10 @@ export class RuntimeMemoryController {
     const userDirectory = userRunner === undefined ? this.directory : join(userRunner.effectiveDataDir(), RUNTIME_DIRECTORY)
     this.userController = userDirectory === this.directory || userRunner === undefined
       ? undefined
-      : new RuntimeMemoryController(userRunner, now, this.limits)
+      : new RuntimeMemoryController(userRunner, now, this.limits, undefined, initialize)
     this.userPath = this.userController?.userPath ?? this.localUserPath
     this.userSourcePath = this.userController?.sourcePath ?? this.sourcePath
-    this.initialize()
+    if (initialize) this.initialize()
   }
 
   snapshot(): RuntimeMemorySnapshot {
@@ -688,14 +693,16 @@ export class RuntimeMemoryController {
     }
   }
 
-  contextProjection(branch?: string, deferLowPriority = false, bm25Recall = false): RuntimeMemoryContextProjection {
+  contextProjection(branch?: string, deferLowPriority = false, bm25Recall = false, supplements: readonly RuntimeMemoryEntry[] = []): RuntimeMemoryContextProjection {
     const branchScope = scopeBranch(branch)
     const projectedAt = this.now().getTime()
     const local = this.localSourceForProjection()
     const global = this.userController?.localSourceForProjection()
     const combined = global === undefined ? undefined : this.combinedSource(local, global)
-    const activeIndexed = combined?.indexed ?? local.indexed
-    const activeRevision = combined?.revision ?? local.revision
+    const native = combined?.indexed ?? local.indexed
+    const activeIndexed = supplements.length === 0 ? native : [...native, ...supplements.map(indexEntry)]
+    const activeRevision = supplements.length === 0 ? combined?.revision ?? local.revision
+      : revision({ version: RUNTIME_MEMORY_VERSION, entries: activeIndexed.map(item => item.entry) })
 
     const visibleEntries: RuntimeMemoryEntry[] = []
     const deferredEntries: RuntimeMemoryEntry[] = []
@@ -758,7 +765,10 @@ ${workingMemory}
     return {
       minimumCharacters: prefix.length,
       revision: activeRevision,
-      branchVisibility: this.branchVisibilityFor(local, branchScope, hiddenCount),
+      branchVisibility: supplements.length > 0 && branchScope !== undefined && hiddenCount > 0
+        ? revision({ version: RUNTIME_MEMORY_VERSION, entries: activeIndexed.map(item => item.entry)
+          .filter(entry => entry.target === 'memory' && !entryMatchesBranch(entry, branchScope)) })
+        : this.branchVisibilityFor(local, branchScope, hiddenCount),
       entries: visibleEntries,
       deferredEntries,
       totalEntries: activeIndexed.length,
@@ -834,15 +844,15 @@ ${workingMemory}
 
   mutateCommitted(
     request: RuntimeMemoryMutation,
-    options: { preserveImportance?: boolean } = {},
+    options: { preserveImportance?: boolean; exact?: boolean } = {},
   ): Promise<{ revision: string; result: RuntimeMemoryMutationResult }> {
     if (request.target === 'user' && this.userController !== undefined) {
-      return this.userController.mutateInternal(request, options.preserveImportance).then(({ file: globalFile, result }) => ({
+      return this.userController.mutateInternal(request, options.preserveImportance, options.exact).then(({ file: globalFile, result }) => ({
         revision: this.combinedRevision(this.withLock(() => this.readSource()), globalFile),
         result,
       }))
     }
-    return this.mutateInternal(request, options.preserveImportance).then(({ file, result }) => ({
+    return this.mutateInternal(request, options.preserveImportance, options.exact).then(({ file, result }) => ({
       revision: this.combinedRevision(file),
       result,
     }))
@@ -851,8 +861,9 @@ ${workingMemory}
   private mutateInternal(
     request: RuntimeMemoryMutation,
     preserveImportance = false,
+    exact = false,
   ): Promise<{ file: RuntimeMemoryFile; result: RuntimeMemoryMutationResult }> {
-    const operation = this.queue.then(() => this.withLock(() => this.mutateLocked(request, preserveImportance)))
+    const operation = this.queue.then(() => this.withLock(() => this.mutateLocked(request, preserveImportance, exact)))
     this.queue = operation.catch(() => undefined)
     return operation
   }
@@ -1101,10 +1112,10 @@ ${workingMemory}
     })
   }
 
-  private mutateLocked(request: RuntimeMemoryMutation, preserveImportance = false): { file: RuntimeMemoryFile; result: RuntimeMemoryMutationResult } {
+  private mutateLocked(request: RuntimeMemoryMutation, preserveImportance = false, exact = false): { file: RuntimeMemoryFile; result: RuntimeMemoryMutationResult } {
     const cached = this.readCachedSource()
     const file = cached.file
-    const prepared = prepareMutation(file.entries, request, this.now().toISOString(), preserveImportance)
+    const prepared = prepareMutation(file.entries, request, this.now().toISOString(), preserveImportance, exact)
     assertRuntimePinnedBudget(prepared.projectedEntries)
     const targetMetrics = cached.targets[request.target]
     if (!prepared.changed) return { file, result: this.resultFromMetrics(request.target, targetMetrics, prepared.fields) }

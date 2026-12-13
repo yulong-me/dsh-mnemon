@@ -618,28 +618,31 @@ describe('This computer\'s name', () => {
 })
 
 /** A Host's review channel holding one plan, which the calls move from pending to applied. */
-function reviewHost(apply: 'ok' | 'stops' = 'ok') {
+function reviewHost(apply: 'ok' | 'stops' = 'ok', operations?: MnemonReviewEntry['operations']) {
   let entry: MnemonReviewEntry = {
     id: 'plan-1', createdAt: '2026-08-14T12:00:00.000Z', updatedAt: '2026-08-14T12:00:00.000Z', status: 'pending',
     title: 'Merge two notes', summary: 'Two notes say the same thing.', machine: { id: 'machine-a', label: HOSTNAME }, foreignMachines: [],
-    operations: [
+    operations: operations ?? [
       { kind: 'runtime-add', target: 'memory', content: 'The project uses pnpm', importance: 'normal', reason: 'Only the branch held it.' },
       { kind: 'runtime-remove', target: 'memory', oldText: 'The project uses npm', reason: 'The branch replaced it.' },
     ],
     opinions: [],
   }
-  return vi.fn(async (_channel: string, endpoint: string) => {
+  return vi.fn(async (_channel: string, endpoint: string, payload: Record<string, unknown> = {}) => {
     switch (endpoint) {
       case 'view': return { ok: true as const, value: { path: '/data/state/review.json', entries: [entry], pending: entry.status === 'pending' ? 1 : 0 } }
       case 'decide': entry = { ...entry, status: 'accepted' }; return { ok: true as const, value: entry }
-      case 'apply':
-        // The Host runs the operations in order and keeps the ones that ran when one fails.
-        if (apply === 'stops') {
-          entry = { ...entry, appliedOperations: [0], failure: 'operation 2: the old text was not found' }
+      case 'apply': {
+        const selected = payload.operations
+        if (payload.id !== entry.id || !Array.isArray(selected) || selected.length !== 1
+          || !entry.operations[selected[0]] || entry.appliedOperations?.includes(selected[0])) throw new Error('expected one unapplied operation')
+        if (apply === 'stops' && selected[0] === 1) {
+          entry = { ...entry, failure: 'operation 2: the old text was not found' }
           return { ok: false as const, error: { code: 'internal', message: 'operation 2: the old text was not found' } }
         }
-        entry = { ...entry, appliedAt: '2026-08-14T12:05:00.000Z', appliedOperations: [0, 1] }
-        return { ok: true as const, value: { entry, applied: 2, failures: [] } }
+        entry = { ...entry, appliedAt: '2026-08-14T12:05:00.000Z', appliedOperations: [...(entry.appliedOperations ?? []), selected[0]] }
+        return { ok: true as const, value: { entry, applied: 1, failures: [] } }
+      }
       default: throw new Error('unexpected endpoint ' + endpoint)
     }
   })
@@ -672,22 +675,65 @@ describe('Memory this page changed', () => {
     expect(onMerged).toHaveBeenCalledTimes(1)
   })
 
-  it('tells them after a reviewed plan ran, not when it is only accepted', async () => {
+  it('applies one reviewed operation per click and retires only the completed operation', async () => {
     const onApplied = vi.fn()
-    render(<MnemonReviewSection connection={{ rpc: { call: reviewHost() }, isLoopback: true } as unknown as ClientConnectionHandle} disabled={false} onApplied={onApplied} t={translateZh} />)
+    const call = reviewHost()
+    render(<MnemonReviewSection connection={{ rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle} disabled={false} onApplied={onApplied} t={translateZh} />)
     fireEvent.click(await screen.findByRole('button', { name: '接受' }))
-    fireEvent.click(await screen.findByRole('button', { name: '执行' }))
-    expect(await screen.findByText('已执行 2 条改动。')).toBeTruthy()
+    const remember = await screen.findByRole('button', { name: '记住' })
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: /全选|执行/ })).toBeNull()
+    expect(onApplied).not.toHaveBeenCalled()
+    fireEvent.click(remember)
+    expect(await screen.findByText('已执行 1/2 条')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '记住' })).toBeNull()
+    expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'apply').map(([, , payload]) => payload)).toEqual([{ id: 'plan-1', operations: [0] }])
+    expect(onApplied).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
+    expect(await screen.findByRole('button', { name: '已执行的历史方案（1）' })).toBeTruthy()
+    expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'apply').map(([, , payload]) => payload)).toEqual([
+      { id: 'plan-1', operations: [0] }, { id: 'plan-1', operations: [1] },
+    ])
+    expect(onApplied).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a failed operation retryable without submitting the previous one again', async () => {
+    const onApplied = vi.fn()
+    const call = reviewHost('stops')
+    render(<MnemonReviewSection connection={{ rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle} disabled={false} onApplied={onApplied} t={translateZh} />)
+    fireEvent.click(await screen.findByRole('button', { name: '接受' }))
+    fireEvent.click(await screen.findByRole('button', { name: '记住' }))
+    await screen.findByText('已执行 1/2 条')
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }))
+    expect(await screen.findByText(/operation 2: the old text was not found/u)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '记住' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+    await waitFor(() => expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'apply').map(([, , payload]) => payload?.operations)).toEqual([[0], [1], [1]]))
     expect(onApplied).toHaveBeenCalledTimes(1)
   })
 
-  it('tells them when a plan stops partway, since the operations before the failure ran', async () => {
-    const onApplied = vi.fn()
-    render(<MnemonReviewSection connection={{ rpc: { call: reviewHost('stops') }, isLoopback: true } as unknown as ClientConnectionHandle} disabled={false} onApplied={onApplied} t={translateZh} />)
+  it('shows the full replacement and allows archive and replacement to be confirmed in either order', async () => {
+    const oldText = '原始规则'.repeat(80) + '原始结尾'
+    const content = '改写规则'.repeat(80) + '改写结尾'
+    const call = reviewHost('ok', [
+      { kind: 'runtime-replace', target: 'memory', oldText, content, reason: 'Use the latest convention.', branches: ['main'] },
+      { kind: 'document-archive', documentId: 'retired-document', reason: 'Retired.' },
+    ])
+    const connection = { rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle
+    render(<MnemonReviewSection connection={connection} disabled={false} t={translateZh} />)
     fireEvent.click(await screen.findByRole('button', { name: '接受' }))
-    fireEvent.click(await screen.findByRole('button', { name: '执行' }))
-    expect(await screen.findByText(/operation 2: the old text was not found/u)).toBeTruthy()
-    expect(onApplied).toHaveBeenCalledTimes(1)
+    const archive = await screen.findByRole('button', { name: '归档' })
+    const replacement = screen.getByRole('button', { name: '确认替换' }).closest('li')!
+    expect(within(replacement).getByText(oldText)).toBeTruthy()
+    expect(within(replacement).getByText(content)).toBeTruthy()
+    expect(within(replacement).getByText('main')).toBeTruthy()
+    expect(within(archive.closest('li')!).getByText(/retired-document/)).toBeTruthy()
+    fireEvent.click(archive)
+    await screen.findByText('已执行 1/2 条')
+    expect(screen.queryByRole('button', { name: '归档' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: '确认替换' }))
+    await screen.findByRole('button', { name: '已执行的历史方案（1）' })
+    expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'apply').map(([, , payload]) => payload?.operations)).toEqual([[1], [0]])
   })
 
   it('tells them after a sync that failed, and once for a sync started in the comparison', async () => {
@@ -716,7 +762,7 @@ describe('Memory this page changed', () => {
     const review = reviewHost()
     const call = vi.fn(async (channel: string, endpoint: string, payload: Record<string, unknown> = {}) => {
       if (channel === MNEMON_SYNC_CHANNEL) return host.call(channel, endpoint, payload)
-      if (channel === MNEMON_REVIEW_CHANNEL) return review(channel, endpoint)
+      if (channel === MNEMON_REVIEW_CHANNEL) return review(channel, endpoint, payload)
       if (channel === MNEMON_PACK_CHANNEL && endpoint === 'target') return { ok: true as const, value: { root: '/data', scope: 'global' } }
       // The composition and its status are other reads this page makes; they are not part of this check.
       throw new Error(`unexpected endpoint ${channel} ${endpoint}`)
@@ -730,7 +776,7 @@ describe('Memory this page changed', () => {
     expect(await screen.findByText('已同步，推送了 abcdef12。')).toBeTruthy()
 
     fireEvent.click(await screen.findByRole('button', { name: '接受' }))
-    fireEvent.click(await screen.findByRole('button', { name: '执行' }))
+    fireEvent.click(await screen.findByRole('button', { name: '记住' }))
     await waitFor(() => expect(changes.getSnapshot()).toBe(2))
   })
 })

@@ -74,6 +74,7 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'turnTail.label': 'Memória do turno',
   'turnTail.recall': 'recuperou {count}',
   'turnTail.write': 'gravou {count}',
+  'turnTail.pending': '{count} aguardando confirmação',
   'turnTail.documents': 'busca em documentos {count}',
   'turnTail.inspect': 'inspecionou {count}',
   'turnTail.failed': 'falhou {count}',
